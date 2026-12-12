@@ -9,7 +9,9 @@ import json
 from pathlib import Path
 import re
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator
+
+from src.synthetic_fixtures import FIXTURE_FORMATS, fixture_errors
 
 MAX_DOCUMENT_BYTES = 131072
 MAX_ARTIFACT_BYTES = 262144
@@ -27,7 +29,7 @@ _VALIDATORS = {}
 for _name in ("consumer-receipt", "release-manifest", "catalog-record"):
     _schema = json.loads((_ROOT / f"schemas/v0.1/{_name}.schema.json").read_bytes())
     Draft202012Validator.check_schema(_schema)
-    _VALIDATORS[_name] = Draft202012Validator(_schema, format_checker=FormatChecker())
+    _VALIDATORS[_name] = Draft202012Validator(_schema, format_checker=FIXTURE_FORMATS)
 
 
 class PacketError(ValueError):
@@ -181,6 +183,7 @@ def check_packet(packet_bytes, manifest_bytes, artifacts, *, consumer):
     supplied = _entries(packet["artifacts"])
     if supplied != expected or set(artifacts) != set(expected):
         _fail()
+    records = []
     for path, entry in expected.items():
         raw = artifacts[path]
         if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
@@ -193,4 +196,7 @@ def check_packet(packet_bytes, manifest_bytes, artifacts, *, consumer):
                 type(record["revision"]) is not int or
                 record["revision"] != entry["revision"]):
             _fail()
+        records.append(record)
+    if fixture_errors(records, [packet["id"], manifest["id"], *manifest["rights_decision_ids"]]):
+        _fail()
     return packet["status"]

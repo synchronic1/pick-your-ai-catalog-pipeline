@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from src.consumer_handoffs.packets import PacketError, check_packet
 
@@ -36,6 +37,50 @@ class ConsumerPacketEdgesTests(unittest.TestCase):
                                       sha256=hashlib.sha256(manifest_bytes).hexdigest())
         return check_packet(encode(self.packet), manifest_bytes,
                             {p: encode(r) for p, r in self.records.items()}, consumer='website')
+
+    def test_reanchored_synthetic_boundary_without_io(self):
+        first, second = self.records[self.path]["claims"]
+        other = list(self.records.values())[1]["claims"][0]
+        source = first["sources"][0]
+        cases = [
+            (self.manifest, "created_at", "not-a-timestamp"),
+            (self.manifest, "created_at", "2026-10-01T12:00:00+00:00"),
+            (source, "observed_at", "2026-02-29T12:00:00Z"),
+            (source, "observed_at", "2026-10-01 12:00:00Z"),
+            (source, "url", "not a URI"),
+            (source, "url", "https://example.invalid/bad%xx"),
+            (source, "url", "https://example.org/source"),
+            (source, "url", "https://dummy@example.invalid/source"),
+            (source, "url", "https://example.invalid/source?q=1"),
+            (source, "url", "https://example.invalid/source#section"),
+            (first["evidence"], "verification", "independently_reproduced"),
+            (second, "path", first["path"]),
+            (second, "id", first["id"]),
+            (other, "id", first["id"]),
+            (first, "id", self.manifest["id"]),
+            (first, "id", self.manifest["rights_decision_ids"][0]),
+            (self.packet, "id", self.records[self.path]["id"]),
+        ]
+        with (patch("builtins.open", side_effect=AssertionError("file")),
+              patch("pathlib.Path.open", side_effect=AssertionError("file")),
+              patch("socket.socket", side_effect=AssertionError("network")),
+              patch("socket.getaddrinfo", side_effect=AssertionError("DNS"))):
+            for target, key, value in cases:
+                with self.subTest(field=key, value=value), patch.dict(target, {key: value}):
+                    self.anchor()
+                    with self.assertRaises(PacketError) as caught:
+                        self.check()
+                    self.assertEqual(str(caught.exception), "Synthetic packet consistency check failed.")
+                    self.assertIsNone(caught.exception.__cause__)
+                    self.assertIsNone(caught.exception.__context__)
+
+    def test_valid_reanchored_formats_and_record_local_paths(self):
+        claim = self.records[self.path]["claims"][0]
+        claim["sources"][0].update(observed_at="2024-02-29T12:00:00.123Z",
+                                   url="https://example.invalid/path%20name")
+        list(self.records.values())[1]["claims"][0]["path"] = claim["path"]
+        self.anchor()
+        self.assertEqual(self.check(), "unresolved")
 
     def subject(self, location):
         return {'packet': self.packet, 'manifest': self.manifest,
@@ -94,7 +139,7 @@ class ConsumerPacketEdgesTests(unittest.TestCase):
                              ('spec.context_tokens\r', False), ('spec.context_tokens\u2028', False)]:
             with self.subTest(value=value):
                 self.setUp()
-                self.records[self.path]['claims'][-1]['path'] = value
+                self.records[self.path]['claims'][0]['path'] = value
                 self.anchor()
                 if valid:
                     self.assertEqual(self.check(), 'unresolved')
