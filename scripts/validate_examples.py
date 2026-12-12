@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
 import sys
-from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,13 +44,18 @@ def read_json(path):
 
 def schema_errors(instance, schema):
     try:
-        from jsonschema import Draft202012Validator, FormatChecker
+        from jsonschema import Draft202012Validator
+        from src.synthetic_fixtures import FIXTURE_FORMATS
     except ImportError as exc:
         raise RuntimeError("Install requirements-validation.txt before validation.") from exc
     Draft202012Validator.check_schema(schema)
-    validator = Draft202012Validator(schema, format_checker=FormatChecker())
-    return [f"{'/'.join(map(str, error.absolute_path)) or '$'}: {error.message}"
-            for error in sorted(validator.iter_errors(instance), key=lambda e: str(list(e.absolute_path)))]
+    validator = Draft202012Validator(schema, format_checker=FIXTURE_FORMATS)
+    errors = []
+    for error in sorted(validator.iter_errors(instance), key=lambda e: str(list(e.absolute_path))):
+        location = "/".join(map(str, error.absolute_path)) or "$"
+        message = "invalid synthetic format" if error.validator == "format" else error.message
+        errors.append(f"{location}: {message}")
+    return errors
 
 
 def fixture_policy_decision(records, decisions, operation, product_id, *, production=False):
@@ -98,22 +101,6 @@ def fixture_policy_decision(records, decisions, operation, product_id, *, produc
     return not reasons, reasons
 
 
-def _check_dates(value, errors, prefix=""):
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key.endswith("_at"):
-                try:
-                    if not isinstance(item, str) or not item.endswith("Z"):
-                        raise ValueError("expected UTC Z timestamp")
-                    datetime.fromisoformat(item.replace("Z", "+00:00"))
-                except ValueError:
-                    errors.append(f"{prefix}{key}: invalid explicit UTC timestamp")
-            _check_dates(item, errors, prefix + key + "/")
-    elif isinstance(value, list):
-        for i, item in enumerate(value):
-            _check_dates(item, errors, prefix + str(i) + "/")
-
-
 def validate(root=ROOT):
     root = Path(root).resolve()
     errors = []
@@ -131,7 +118,6 @@ def validate(root=ROOT):
                 errors.append(f"{name}: bootstrap examples must retain synthetic=true")
             if not instance.get("id", "").startswith("urn:pya:synthetic:"):
                 errors.append(f"{name}: fixture identity must be explicitly synthetic")
-            _check_dates(instance, errors, name + ":")
             loaded[name] = instance
         except (OSError, ValueError, RuntimeError) as exc:
             errors.append(f"{name}: {exc}")
@@ -145,24 +131,9 @@ def validate(root=ROOT):
     records = [loaded[name] for name in record_names]
     rights = loaded["synthetic-source-rights.json"]
     release = loaded["synthetic-release.json"]
-    all_ids = []
-    for record in records:
-        all_ids.append(record["id"])
-        claim_paths = []
-        for claim in record["claims"]:
-            all_ids.append(claim["id"])
-            claim_paths.append(claim["path"])
-            if claim["evidence"]["verification"] == "independently_reproduced":
-                errors.append(f"{claim['id']}: bootstrap claims cannot be independently reproduced")
-            for source in claim["sources"]:
-                parsed = urlsplit(source["url"])
-                if parsed.hostname != "example.invalid" or parsed.username or parsed.password or parsed.query:
-                    errors.append(f"{claim['id']}: examples require credential-free reserved source URLs")
-        if len(set(claim_paths)) != len(claim_paths):
-            errors.append(f"{record['id']}: duplicate claim path")
-    all_ids.extend([rights["id"], release["id"]])
-    if len(set(all_ids)) != len(all_ids):
-        errors.append("duplicate fixture or claim identity")
+    from src.synthetic_fixtures import fixture_errors
+
+    errors.extend(fixture_errors(records, [rights["id"], release["id"], loaded[CONSUMER_PACKET]["id"]]))
     operations = [op["operation"] for op in rights["operations"]]
     if len(set(operations)) != len(operations):
         errors.append("duplicate source-use operation")

@@ -246,6 +246,22 @@ class ContractConformanceTests(unittest.TestCase):
                 self.write("synthetic-release.json", release)
                 self.assertIn(diagnostic, MODULE.validate(self.root))
 
+    def test_reanchored_synthetic_formats_and_evidence(self):
+        for field, invalid, diagnostic in (
+                ("observed_at", "2026-02-29T00:00:00Z", "sources/0/observed_at"),
+                ("url", "https://example.invalid/invalid%zz", "sources/0/url"),
+                ("url", "https://example.invalid/record?dummy=1", "sources/0/url"),
+                ("verification", "independently_reproduced", "bootstrap claims")):
+            with self.subTest(field=field, value=invalid):
+                record = deepcopy(self.record)
+                claim = record["claims"][0]
+                target = claim["evidence"] if field == "verification" else claim["sources"][0]
+                target[field] = invalid
+                self.replace_record(record)
+                errors = MODULE.validate(self.root)
+                self.assertTrue(any(diagnostic in error for error in errors), errors)
+                self.assertFalse(any(invalid in error for error in errors), errors)
+
     def test_duplicate_claim_identity_and_field_path_are_diagnosed(self):
         for field, diagnostic in (("id", "duplicate fixture or claim identity"),
                                   ("path", ": duplicate claim path")):

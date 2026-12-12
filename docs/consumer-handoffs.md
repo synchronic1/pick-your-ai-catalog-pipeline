@@ -12,6 +12,8 @@ The additive proposal is `schemas/v0.1/consumer-receipt.schema.json`, deliberate
 
 Only fixed repository-owned schemas are read at module import. The checking function performs no filesystem/network I/O and never follows packet paths, source URLs or embedded instructions. It checks the receipt, manifest and record draft schemas; exact consumer/version; manifest identity/revision/raw-byte hash; and exact artifact sets, identity/revision/raw-byte hashes and synthetic markers. Missing, extra or duplicate paths/record IDs are rejected. An internally consistent caller-supplied manifest is still untrusted: authentic release provenance requires a separately accepted trust boundary.
 
+The packet and example validators share the synthetic fixture rules. Timestamps use calendar-valid UTC with seconds, optional fractional seconds and a final `Z`. Source URLs use `https://example.invalid` with an optional URI path and no credentials, query or fragment. Claim paths must be distinct within a record. Claim, record, packet, release and referenced rights decision IDs must be distinct across the packet. Only `not_verified` is allowed for claim verification. A rights decision ID supplies no decision bytes or permission.
+
 ## Bounds and rejection behavior
 
 Packet and manifest each allow at most 131072 bytes; artifacts at most 32 entries, 262144 bytes each and 2097152 bytes in aggregate. JSON permits at most 32 nested containers, 10000 visited values/keys and 8192 characters per string. Receipt lists allow 1–32 unique entries and bounded text. The current manifest path grammar is restricted to canonical `examples/[a-z0-9-]+.json` names; paths are identifiers only. Absolute paths, traversal, backslashes, encoded paths and URL locators cannot be artifact keys.

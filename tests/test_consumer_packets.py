@@ -44,7 +44,9 @@ class ConsumerPacketTests(unittest.TestCase):
         with patch('pathlib.Path.open', side_effect=AssertionError('I/O')), \
                 patch('socket.socket', side_effect=AssertionError('network')):
             self.assertEqual(self.check(), 'unresolved')
-            self.assertEqual(self.check(), 'unresolved')
+            for consumer in P.CONSUMERS:
+                packet = {**self.packet, 'consumer': consumer}
+                self.assertEqual(self.check(packet, consumer=consumer), 'unresolved')
         for consumer in P.CONSUMERS:
             for state in ('rehearsal', 'unresolved', 'rejected'):
                 packet = deepcopy(self.packet)
